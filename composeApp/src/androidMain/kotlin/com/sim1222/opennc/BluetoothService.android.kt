@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.os.ParcelUuid
 import androidx.annotation.RequiresPermission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +80,9 @@ class AndroidBluetoothService : BluetoothService {
             }
 
             val devices = adapter.bondedDevices
+                .filter { device ->
+                    device.uuids?.contains(ParcelUuid(sppUuid)) == true
+                }
                 .map { device ->
                     BluetoothService.BluetoothDevice(
                         name = device.name,
