@@ -15,8 +15,8 @@ class IosBluetoothService : BluetoothService {
     override val isConnected = MutableStateFlow(false)
     override val incomingData = MutableSharedFlow<ByteArray>()
 
-    override suspend fun getDevices(): List<BluetoothService.Device> {
-        return listOf(BluetoothService.Device(name = "NC From EA", identifier = "jp.co.denso.NaviCon"))
+    override suspend fun getDevices(): List<BluetoothService.BluetoothDevice> {
+        return listOf(BluetoothService.BluetoothDevice(name = "NC From EA", identifier = "jp.co.denso.NaviCon"))
     }
 
     @OptIn(ExperimentalForeignApi::class)

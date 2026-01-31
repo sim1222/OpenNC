@@ -1,7 +1,7 @@
 package com.sim1222.opennc
 
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Defines a service for managing Bluetooth operations, including discovering devices,
@@ -9,24 +9,24 @@ import kotlinx.coroutines.flow.SharedFlow
  */
 interface BluetoothService {
 
-    // Connection Status
-    val isConnected: Flow<Boolean>
+    val state: StateFlow<BluetoothConnectionState>
+
+    val sideEffectState: SharedFlow<BluetoothSideEffect>
+
+    val availableDevices: StateFlow<List<BluetoothDevice>>
 
     // Incoming Data Stream
     val incomingData: SharedFlow<ByteArray>
 
-    data class Device(val name: String?, val identifier: String)
+    data class BluetoothDevice(val name: String?, val identifier: String)
 
     /**
      * Retrieves a list of Bluetooth devices currently available for connection.
      *
      * This method suspends the calling coroutine until the list of devices is retrieved, ensuring the
      * caller has the most up-to-date information on available Bluetooth devices.
-     *
-     * @return A list of [Device] objects representing available Bluetooth devices, each with a
-     *         name and a unique identifier.
      */
-    suspend fun getDevices(): List<Device>
+    suspend fun getDevices()
 
     /**
      * Initiates a connection to a Bluetooth device based on the provided device identifier.
@@ -43,6 +43,19 @@ interface BluetoothService {
 
     // Disconnect
     fun disconnect()
+}
+
+sealed interface BluetoothConnectionState {
+    data object Disconnected : BluetoothConnectionState
+    data object Connecting : BluetoothConnectionState
+    data class Connected(val bluetoothDevice: BluetoothService.BluetoothDevice) : BluetoothConnectionState
+    data class Error(val message: String, val cause: Throwable? = null) : BluetoothConnectionState
+}
+
+sealed interface BluetoothSideEffect {
+    data object RequestEnableBluetooth : BluetoothSideEffect
+    data class ShowMessage(val message: String) : BluetoothSideEffect
+    data class RequestPermissions(val permissions: List<String>) : BluetoothSideEffect
 }
 
 expect fun createBluetoothService(): BluetoothService

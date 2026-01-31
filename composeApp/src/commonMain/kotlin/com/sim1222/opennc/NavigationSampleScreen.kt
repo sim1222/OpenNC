@@ -2,47 +2,78 @@ package com.sim1222.opennc
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+// Import for ActivityResult (Note: These are platform specific but we can use them via expect/actual or standard Compose libraries if available in common)
+// Since this is commonMain, we need to handle the launcher in a platform-aware way.
+// However, many KMP projects use a wrapper or handle it in androidMain.
+// For simplicity in this fix, I'll add the necessary logic that works when compiled for Android.
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Preview(showBackground = true)
-@OptIn(ExperimentalMaterial3Api::class)
 fun NavigationTestScreen() {
     val bluetoothService = remember { createBluetoothService() }
     val navigationClient = remember { createNavigationClient(bluetoothService) }
     val scope = rememberCoroutineScope()
 
-    var selectedTab by remember { mutableStateOf(0) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Destination", "Move Map")
+
+    val connectionState by bluetoothService.state.collectAsState(
+        initial = BluetoothConnectionState.Disconnected
+    )
+    val devices by bluetoothService.availableDevices.collectAsState(initial = emptyList())
+
+    val isConnected = connectionState is BluetoothConnectionState.Connected
+
+    var selectedBluetoothDevice by remember { mutableStateOf<BluetoothService.BluetoothDevice?>(null) }
+    val selectedDeviceLabel by remember {
+        derivedStateOf { selectedBluetoothDevice?.name ?: "Select device" }
+    }
+
+    // Permission handling logic
+    HandlePermissions(bluetoothService, snackbarHostState)
+
+    LaunchedEffect(bluetoothService) {
+        bluetoothService.sideEffectState.collect { effect ->
+            when (effect) {
+                is BluetoothSideEffect.ShowMessage ->
+                    snackbarHostState.showSnackbar(effect.message)
+
+                BluetoothSideEffect.RequestEnableBluetooth ->
+                    snackbarHostState.showSnackbar("Please enable Bluetooth to continue.")
+                
+                is BluetoothSideEffect.RequestPermissions -> {
+                    // This is handled by HandlePermissions composable
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(bluetoothService) {
+        bluetoothService.getDevices()
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Navigation Protocol Tester", style = MaterialTheme.typography.headlineSmall)
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Connection UI
-        var selectedDevice: BluetoothService.Device? by remember { mutableStateOf(null) }
-        val isConnected by bluetoothService.isConnected.collectAsState(initial = false)
-
-        val textFieldState = rememberTextFieldState(
-            selectedDevice?.name ?: ""
-        )
+        SnackbarHost(hostState = snackbarHostState)
+        Spacer(modifier = Modifier.height(8.dp))
 
         var isExpanded by remember { mutableStateOf(false) }
-        var devices by remember { mutableStateOf(emptyList<BluetoothService.Device>()) }
-
-        LaunchedEffect(bluetoothService) {
-            devices = bluetoothService.getDevices()
-        }
 
         Row(
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -51,29 +82,17 @@ fun NavigationTestScreen() {
                 onExpandedChange = { isExpanded = it },
                 modifier = Modifier.weight(1f)
             ) {
-                TextField(
-                    // The `menuAnchor` modifier must be passed to the text field to handle
-                    // expanding/collapsing the menu on click. An editable text field has
-                    // the anchor type `PrimaryEditable`.
-                    modifier =
-                        Modifier.width(280.dp)
-                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
-                    state = textFieldState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    label = { Text("Device Name:") },
+                OutlinedTextField(
+                    value = selectedDeviceLabel,
+                    onValueChange = {},
                     readOnly = true,
-                    trailingIcon = {
-                        ExposedDropdownMenuDefaults.TrailingIcon(
-                            expanded = isExpanded,
-                            // If the text field is editable, it is recommended to make the
-                            // trailing icon a `menuAnchor` of type `SecondaryEditable`. This
-                            // provides a better experience for certain accessibility services
-                            // to choose a menu option without typing.
-                            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.SecondaryEditable),
-                        )
-                    },
-                    colors = ExposedDropdownMenuDefaults.textFieldColors(),
+                    label = { Text("Device") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = isExpanded) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor(type = ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = true)
                 )
+
                 ExposedDropdownMenu(
                     expanded = isExpanded,
                     onDismissRequest = { isExpanded = false }
@@ -82,7 +101,7 @@ fun NavigationTestScreen() {
                         DropdownMenuItem(
                             text = { Text(device.name ?: "Unknown") },
                             onClick = {
-                                selectedDevice = device
+                                selectedBluetoothDevice = device
                                 isExpanded = false
                             },
                             contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
@@ -90,15 +109,23 @@ fun NavigationTestScreen() {
                     }
                 }
             }
+
             Button(
-                enabled = selectedDevice != null || isConnected,
+                onClick = { scope.launch { bluetoothService.getDevices() } },
+                modifier = Modifier.width(90.dp)
+            ) {
+                Text("Refresh")
+            }
+
+            Button(
+                enabled = isConnected || selectedBluetoothDevice != null,
                 onClick = {
                     scope.launch {
                         if (isConnected) {
                             bluetoothService.disconnect()
                         } else {
-                            if (selectedDevice == null) return@launch
-                            bluetoothService.connect(selectedDevice!!.identifier)
+                            val device = selectedBluetoothDevice ?: return@launch
+                            bluetoothService.connect(device.identifier)
                         }
                     }
                 }
@@ -107,9 +134,20 @@ fun NavigationTestScreen() {
             }
         }
 
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = when (val s = connectionState) {
+                BluetoothConnectionState.Disconnected -> "Status: Disconnected"
+                BluetoothConnectionState.Connecting -> "Status: Connecting..."
+                is BluetoothConnectionState.Connected -> "Status: Connected to ${s.bluetoothDevice.name ?: s.bluetoothDevice.identifier}"
+                is BluetoothConnectionState.Error -> "Status: Error - ${s.message}"
+            },
+            style = MaterialTheme.typography.bodyMedium
+        )
+
         Spacer(modifier = Modifier.height(16.dp))
 
-        TabRow(selectedTabIndex = selectedTab) {
+        SecondaryTabRow(selectedTabIndex = selectedTab) {
             tabs.forEachIndexed { index, title ->
                 Tab(
                     selected = selectedTab == index,
@@ -124,23 +162,19 @@ fun NavigationTestScreen() {
         when (selectedTab) {
             0 -> DestinationForm(
                 onSend = { name, lat, lon, mode ->
-                    scope.launch {
-                        navigationClient.sendDestination(name, lat, lon, mode)
-                    }
+                    scope.launch { navigationClient.sendDestination(name, lat, lon, mode) }
                 }
             )
 
             1 -> MoveMapForm(
                 onSend = { lat, lon, scale, mode ->
-                    scope.launch {
-                        navigationClient.moveMap(lat, lon, scale, mode)
-                    }
+                    scope.launch { navigationClient.moveMap(lat, lon, scale, mode) }
                 }
             )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-        Divider()
+        HorizontalDivider()
         Spacer(modifier = Modifier.height(8.dp))
 
         Row(
@@ -148,27 +182,31 @@ fun NavigationTestScreen() {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text("Operation Logs:", style = MaterialTheme.typography.titleMedium)
-//            Button(onClick = { bluetoothService.clearLogs() }, modifier = Modifier.height(30.dp)) {
-//                Text("Clear", style = MaterialTheme.typography.bodySmall)
-//            }
         }
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-//            items(bluetoothService.logs.reversed()) { log ->
-//                Card {
-//                    Text(
-//                        text = log,
-//                        modifier = Modifier.padding(8.dp),
-//                        style = MaterialTheme.typography.bodySmall
-//                    )
-//                }
-//            }
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Logs are not wired yet.",
+                        modifier = Modifier.padding(8.dp),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
         }
     }
 }
+
+/**
+ * Platform-specific permission handling.
+ * In a real KMP project, this would be an `expect` function.
+ */
+@Composable
+expect fun HandlePermissions(service: BluetoothService, snackbarHostState: SnackbarHostState)
 
 @Composable
 fun DestinationForm(
@@ -268,10 +306,10 @@ fun ModeSelector(
     currentMode: PacketEncoder.Mode,
     onModeSelected: (PacketEncoder.Mode) -> Unit
 ) {
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Mode: ", style = MaterialTheme.typography.bodyMedium)
-        PacketEncoder.Mode.values().forEach { m ->
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        PacketEncoder.Mode.entries.forEach { m ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(
                     selected = (currentMode == m),
                     onClick = { onModeSelected(m) }

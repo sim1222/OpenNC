@@ -35,32 +35,6 @@ fun App(bluetoothService: BluetoothService = createBluetoothService()) {
                 .fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-//            var showNavigationSample by remember { mutableStateOf(false) }
-//
-//            Row(verticalAlignment = Alignment.CenterVertically) {
-//                Button(onClick = { showContent = !showContent }) {
-//                    Text("Click me!")
-//                }
-//                Spacer(modifier = Modifier.width(16.dp))
-//                Button(onClick = { showNavigationSample = !showNavigationSample }) {
-//                    Text(if (showNavigationSample) "Hide Navigation Sample" else "Show Navigation Sample")
-//                }
-//            }
-//
-//            if (showNavigationSample) {
-//                  NavigationTestScreen()
-//            } else {
-//                AnimatedVisibility(showContent) {
-//                    val greeting = remember { Greeting().greet() }
-//                    Column(
-//                        modifier = Modifier.fillMaxWidth(),
-//                        horizontalAlignment = Alignment.CenterHorizontally,
-//                    ) {
-//                        Image(painterResource(Res.drawable.compose_multiplatform), null)
-//                        Text("Compose: $greeting")
-//                    }
-//                }
-//            }
             NavigationTestScreen()
         }
     }

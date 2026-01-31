@@ -4,81 +4,151 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
-import android.content.Intent
 import androidx.annotation.RequiresPermission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
 
-class AndroidBluetoothService(private val context: Context) : BluetoothService {
+object AndroidBluetoothInitializer {
+    internal var appContext: Context? = null
 
-    private val bluetoothManager: BluetoothManager by lazy {
-        context.getSystemService(BluetoothManager::class.java)
+    fun initialize(context: Context) {
+        appContext = context.applicationContext
     }
+}
+class AndroidBluetoothService : BluetoothService {
+    private val sppUuid = UUID.fromString("DAE3E193-1DE6-45CC-96F4-0BA1070B55F8")
 
     private val scope = CoroutineScope(Dispatchers.IO)
     private var socket: BluetoothSocket? = null
 
-    private val sppUuid = UUID.fromString("DAE3E193-1DE6-45CC-96F4-0BA1070B55F8")
+    // Share UI + state via flows:
+    // - expose read-only StateFlow/SharedFlow to UI
+    // - keep Mutable* private and update from inside the service
+    private val _state = MutableStateFlow<BluetoothConnectionState>(BluetoothConnectionState.Disconnected)
+    override val state: StateFlow<BluetoothConnectionState> = _state.asStateFlow()
 
-    override val isConnected = MutableStateFlow(false)
-    override val incomingData = MutableSharedFlow<ByteArray>()
+    private val _availableDevices =
+        MutableStateFlow<List<BluetoothService.BluetoothDevice>>(emptyList())
+    override val availableDevices: StateFlow<List<BluetoothService.BluetoothDevice>> =
+        _availableDevices.asStateFlow()
+
+    private val _sideEffectState = MutableSharedFlow<BluetoothSideEffect>(extraBufferCapacity = 1)
+    override val sideEffectState: SharedFlow<BluetoothSideEffect> = _sideEffectState.asSharedFlow()
+
+    private val _incomingData = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16)
+    override val incomingData: SharedFlow<ByteArray> = _incomingData.asSharedFlow()
+
+    private val context: Context
+        get() = AndroidBluetoothInitializer.appContext
+            ?: throw IllegalStateException(
+                "AndroidBluetoothInitializer.initialize(context) must be called before using BluetoothService"
+            )
+
+    private val bluetoothAdapter: BluetoothAdapter? by lazy {
+        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        manager.adapter
+    }
 
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-    override suspend fun getDevices(): List<BluetoothService.Device> = withContext(Dispatchers.IO) {
+    override suspend fun getDevices() {
         try {
-            val bluetoothAdapter: BluetoothAdapter =
-                bluetoothManager.adapter ?: return@withContext emptyList()
+            _sideEffectState.emit(
+                BluetoothSideEffect.RequestPermissions(
+                    listOf(android.Manifest.permission.BLUETOOTH_CONNECT)
+                )
+            )
 
-            if (!bluetoothAdapter.isEnabled) {
-                return@withContext emptyList()
+            val adapter = bluetoothAdapter
+                ?: throw IllegalStateException("Bluetooth not supported on this device")
+
+            if (!adapter.isEnabled) {
+                _sideEffectState.emit(BluetoothSideEffect.RequestEnableBluetooth)
+                _state.value = BluetoothConnectionState.Disconnected
+                _availableDevices.value = emptyList()
+                return
             }
 
-            val pairedDevices = bluetoothAdapter.bondedDevices
-            // print devices to log
-            println("Paired Devices:")
-            pairedDevices.forEach { device -> println(device.name) }
-            pairedDevices.map { device ->
-                BluetoothService.Device(name = device.name, identifier = device.address)
-            }
+            val devices = adapter.bondedDevices
+                .map { device ->
+                    BluetoothService.BluetoothDevice(
+                        name = device.name,
+                        identifier = device.address
+                    )
+                }
+
+            _availableDevices.value = devices
         } catch (e: SecurityException) {
-            println("Bluetooth permission denied: ${e.message}")
-            e.printStackTrace()
-            emptyList()
+            _state.value = BluetoothConnectionState.Error(
+                message = "Bluetooth permission denied",
+                cause = e
+            )
+            _sideEffectState.emit(BluetoothSideEffect.ShowMessage("Bluetooth permission denied"))
         } catch (e: Exception) {
-            e.printStackTrace()
-            emptyList()
+            _state.value = BluetoothConnectionState.Error(
+                message = e.message ?: "Failed to get devices",
+                cause = e
+            )
+            _sideEffectState.emit(BluetoothSideEffect.ShowMessage("Failed to get devices"))
         }
     }
 
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     override suspend fun connect(deviceIdentifier: String) {
-        return withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             try {
-                val adapter = BluetoothAdapter.getDefaultAdapter()
-                if (adapter == null || !adapter.isEnabled) {
+                val adapter = bluetoothAdapter
+                    ?: throw IllegalStateException("Bluetooth not supported on this device")
+
+                if (!adapter.isEnabled) {
+                    _sideEffectState.emit(BluetoothSideEffect.RequestEnableBluetooth)
                     disconnect()
                     return@withContext
                 }
 
-                val device = adapter.getRemoteDevice(deviceIdentifier) // MACアドレス
+                val device = adapter.getRemoteDevice(deviceIdentifier)
+                val target = BluetoothService.BluetoothDevice(
+                    name = device.name,
+                    identifier = device.address
+                )
+
+                _state.value = BluetoothConnectionState.Connecting
+
                 socket = device.createRfcommSocketToServiceRecord(sppUuid)
                 socket?.connect()
 
-                isConnected.value = true
+                _state.value = BluetoothConnectionState.Connected(target)
 
-                // 受信ループ開始
                 startReading()
             } catch (e: SecurityException) {
-                println("Bluetooth permission denied: ${e.message}")
+                _state.value = BluetoothConnectionState.Error(
+                    message = "Bluetooth permission denied",
+                    cause = e
+                )
+                _sideEffectState.emit(BluetoothSideEffect.ShowMessage("Bluetooth permission denied"))
                 disconnect()
             } catch (e: IOException) {
-                e.printStackTrace()
+                _state.value = BluetoothConnectionState.Error(
+                    message = "Connection failed",
+                    cause = e
+                )
+                _sideEffectState.emit(BluetoothSideEffect.ShowMessage("Connection failed"))
+                disconnect()
+            } catch (e: Exception) {
+                _state.value = BluetoothConnectionState.Error(
+                    message = e.message ?: "Connection error",
+                    cause = e
+                )
+                _sideEffectState.emit(BluetoothSideEffect.ShowMessage("Connection error"))
                 disconnect()
             }
         }
@@ -89,12 +159,12 @@ class AndroidBluetoothService(private val context: Context) : BluetoothService {
             val buffer = ByteArray(1024)
             val inputStream = socket?.inputStream ?: return@launch
 
-            while (isConnected.value) {
+            while (state.value is BluetoothConnectionState.Connected) {
                 try {
                     val bytes = inputStream.read(buffer)
                     if (bytes > 0) {
                         val received = buffer.copyOf(bytes)
-                        incomingData.emit(received)
+                        _incomingData.emit(received)
                     }
                 } catch (e: IOException) {
                     disconnect()
@@ -105,12 +175,13 @@ class AndroidBluetoothService(private val context: Context) : BluetoothService {
     }
 
     override suspend fun send(data: ByteArray) {
-        require(isConnected.value) { "Not connected" }
+        require(state.value is BluetoothConnectionState.Connected) { "Not connected" }
 
-        return withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             try {
                 socket?.outputStream?.write(data)
             } catch (e: IOException) {
+                _sideEffectState.emit(BluetoothSideEffect.ShowMessage("Send failed"))
                 disconnect()
             }
         }
@@ -120,10 +191,10 @@ class AndroidBluetoothService(private val context: Context) : BluetoothService {
         try {
             socket?.close()
         } catch (e: IOException) {
-            e.printStackTrace()
+            // ignore; we're disconnecting anyway
         } finally {
-            isConnected.value = false
             socket = null
+            _state.value = BluetoothConnectionState.Disconnected
         }
     }
 }
