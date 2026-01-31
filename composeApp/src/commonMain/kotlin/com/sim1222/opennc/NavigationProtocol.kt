@@ -41,7 +41,7 @@ object KmlGenerator {
     }
 
     // 地図操作用KML (LookAt)
-    fun generateLookAt(latitude: Double, longitude: Double, scale: Double = 1000.0): String {
+    fun generateLookAt(latitude: Double, longitude: Double, scale: Int): String {
         return """
             $HEADER
             <kml xmlns="http://earth.google.com/kml/2.1">
@@ -63,7 +63,7 @@ object KmlGenerator {
 object PacketEncoder {
     private const val START_BYTE_1: Byte = 0xFF.toByte()
     private const val START_BYTE_2: Byte = 0x5A.toByte()
-    private const val HEADER_SIZE = 9
+    private const val HEADER_SIZE = 11
     private const val SESSION_ID: Short = 0x0001
 
     enum class Mode {
@@ -82,48 +82,33 @@ object PacketEncoder {
 
     private fun wrapWithIap2Header(payload: ByteArray): ByteArray {
         val totalLength = HEADER_SIZE + payload.size
-        val header = ByteArray(HEADER_SIZE)
-
-        // Offset 0-1: Start Bytes
-        header[0] = START_BYTE_1
-        header[1] = START_BYTE_2
-
-        // Offset 2-3: Length (Big-Endian)
-        header[2] = ((totalLength shr 8) and 0xFF).toByte()
-        header[3] = (totalLength and 0xFF).toByte()
-
-        // Offset 4-7: Control/Reserved (0x00 filler)
-        header[4] = 0x00
-        header[5] = 0x00
-        header[6] = 0x00
-        header[7] = 0x00
-
-        // Offset 9-10 (Position 9 in 0-based index is Session ID, but doc says Offset 9 is 2 bytes?)
-        // ドキュメントのテーブル修正:
-        // Offset 8: Header Checksum (1 byte)
-        // Offset 9: Session ID (2 bytes) -> ここはドキュメントの記載に従い Byte 9, 10 を埋めます
-
-        // Header配列は便宜上9バイトと定義しましたが、SessionIDを含めるとヘッダー構造としては
-        // チェックサム計算対象(0-8) と SessionID(9-10) に分かれます。
-        // ここではパケット全体を構築してから埋めます。
-
         val packet = ByteArray(totalLength)
 
-        // Header (0-7) コピー
-        arraycopy(header, 0, packet, 0, 8)
+        // Offset 0-1: Start Bytes
+        packet[0] = START_BYTE_1
+        packet[1] = START_BYTE_2
+
+        // Offset 2-3: Length (Big-Endian)
+        packet[2] = ((totalLength shr 8) and 0xFF).toByte()
+        packet[3] = (totalLength and 0xFF).toByte()
+
+        // Offset 4-7: Control/Reserved (0x00 filler)
+        packet[4] = 0x00
+        packet[5] = 0x00
+        packet[6] = 0x00
+        packet[7] = 0x00
 
         // Offset 8: Checksum calculation
         // "sum of all bytes in the header (Offset 0 to 8) modulo 256 equals 0"
-        // チェックサム自体(Offset 8)を含めて合計が0になるため、
         // Checksum = (0 - Sum(Offset 0..7))
         var sum = 0
         for (i in 0..7) {
-            sum += packet[i]
+            sum += packet[i].toInt() and 0xFF
         }
         val checksum = (0 - sum).toByte()
         packet[8] = checksum
 
-        // Offset 9-10: Session ID (Big-Endian assumed usually, but let's follow standard)
+        // Offset 9-10: Session ID (Big-Endian)
         packet[9] = ((SESSION_ID.toInt() shr 8) and 0xFF).toByte()
         packet[10] = (SESSION_ID.toInt() and 0xFF).toByte()
 
@@ -178,7 +163,7 @@ class NavigationClient(
     suspend fun moveMap(
         lat: Double,
         lon: Double,
-        scale: Double = 1000.0,
+        scale: Int,
         mode: PacketEncoder.Mode = defaultMode
     ) {
         val kml = KmlGenerator.generateLookAt(lat, lon, scale)

@@ -161,14 +161,14 @@ fun NavigationTestScreen() {
 
         when (selectedTab) {
             0 -> DestinationForm(
-                onSend = { name, lat, lon, mode ->
-                    scope.launch { navigationClient.sendDestination(name, lat, lon, mode) }
+                onSend = { name, lat, lon ->
+                    scope.launch { navigationClient.sendDestination(name, lat, lon) }
                 }
             )
 
             1 -> MoveMapForm(
-                onSend = { lat, lon, scale, mode ->
-                    scope.launch { navigationClient.moveMap(lat, lon, scale, mode) }
+                onSend = { lat, lon, scale ->
+                    scope.launch { navigationClient.moveMap(lat, lon, scale) }
                 }
             )
         }
@@ -210,12 +210,12 @@ expect fun HandlePermissions(service: BluetoothService, snackbarHostState: Snack
 
 @Composable
 fun DestinationForm(
-    onSend: (String, Double, Double, PacketEncoder.Mode) -> Unit
+    onSend: (String, Double, Double) -> Unit
 ) {
     var name by remember { mutableStateOf("Tokyo Station") }
     var lat by remember { mutableStateOf("35.681236") }
     var lon by remember { mutableStateOf("139.767125") }
-    var mode by remember { mutableStateOf(PacketEncoder.Mode.RawKml) }
+//    var mode by remember { mutableStateOf(PacketEncoder.Mode.RawKml) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
@@ -239,13 +239,13 @@ fun DestinationForm(
             )
         }
 
-        ModeSelector(mode) { mode = it }
+//        ModeSelector(mode) { mode = it }
 
         Button(
             onClick = {
                 val latVal = lat.toDoubleOrNull() ?: 0.0
                 val lonVal = lon.toDoubleOrNull() ?: 0.0
-                onSend(name, latVal, lonVal, mode)
+                onSend(name, latVal, lonVal)
             },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -256,12 +256,12 @@ fun DestinationForm(
 
 @Composable
 fun MoveMapForm(
-    onSend: (Double, Double, Double, PacketEncoder.Mode) -> Unit
+    onSend: (Double, Double, Int) -> Unit
 ) {
     var lat by remember { mutableStateOf("35.681236") }
     var lon by remember { mutableStateOf("139.767125") }
     var scale by remember { mutableStateOf("1000.0") }
-    var mode by remember { mutableStateOf(PacketEncoder.Mode.RawKml) }
+//    var mode by remember { mutableStateOf(PacketEncoder.Mode.RawKml) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -285,14 +285,14 @@ fun MoveMapForm(
             modifier = Modifier.fillMaxWidth()
         )
 
-        ModeSelector(mode) { mode = it }
+//        ModeSelector(mode) { mode = it }
 
         Button(
             onClick = {
                 val latVal = lat.toDoubleOrNull() ?: 0.0
                 val lonVal = lon.toDoubleOrNull() ?: 0.0
-                val scaleVal = scale.toDoubleOrNull() ?: 1000.0
-                onSend(latVal, lonVal, scaleVal, mode)
+                val scaleVal = scale.toIntOrNull() ?: 9999
+                onSend(latVal, lonVal, scaleVal)
             },
             modifier = Modifier.fillMaxWidth()
         ) {

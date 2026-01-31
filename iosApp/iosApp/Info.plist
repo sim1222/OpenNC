@@ -7,6 +7,7 @@
 	<key>UISupportedExternalAccessoryProtocols</key>
 	<array>
 		<string>jp.co.denso.NaviCon</string>
+		<string>jp.co.denso.NaviCon.JKPP</string>
 	</array>
 </dict>
 </plist>
