@@ -5,45 +5,59 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.util.UUID
 
 class DesktopBluetoothService : BluetoothService {
     private val scope = CoroutineScope(Dispatchers.IO)
     private var port: SerialPort? = null
 
-    private val sppUuid = UUID.fromString("DAE3E193-1DE6-45CC-96F4-0BA1070B55F8")
+    private val _state = MutableStateFlow<BluetoothConnectionState>(BluetoothConnectionState.Disconnected)
+    override val state = _state.asStateFlow()
 
-    override val isConnected = MutableStateFlow(false)
-    override val incomingData = MutableSharedFlow<ByteArray>()
-    
-    override suspend fun getDevices(): List<String> {
-        return SerialPort.getCommPorts().map { port ->
-            "${port.systemPortName} (${port.descriptivePortName})"
+    private val _sideEffectState = MutableSharedFlow<BluetoothSideEffect>()
+    override val sideEffectState = _sideEffectState.asSharedFlow()
+
+    private val _availableDevices = MutableStateFlow<List<BluetoothService.BluetoothDevice>>(emptyList())
+    override val availableDevices = _availableDevices.asStateFlow()
+
+    private val _incomingData = MutableSharedFlow<ByteArray>()
+    override val incomingData = _incomingData.asSharedFlow()
+
+    override suspend fun getDevices() {
+        val deviceList = SerialPort.getCommPorts().map { p ->
+            BluetoothService.BluetoothDevice(
+                name = p.descriptivePortName,
+                identifier = p.systemPortName
+            )
         }
+        _availableDevices.value = deviceList
     }
 
     override suspend fun connect(deviceIdentifier: String) {
-        // deviceIdentifier は "COM3" や "/dev/rfcomm0"、またはデバイス名の一部
-        // ここでは単純化のため、識別子に一致するポートを探します
+        _state.value = BluetoothConnectionState.Connecting
+        
+        // deviceIdentifier は "COM3" や "/dev/rfcomm0" など
         val foundPort = SerialPort.getCommPorts().find {
-            it.systemPortName == deviceIdentifier || it.descriptivePortName.contains(deviceIdentifier)
+            it.systemPortName == deviceIdentifier
         }
 
         if (foundPort == null) {
-            println("Device not found")
+            _state.value = BluetoothConnectionState.Error("Device not found: $deviceIdentifier")
             return
         }
 
         port = foundPort
-        // ボーレート等はデバイスの仕様に合わせて設定してください
-        port?.baudRate = 9600
+        // Standard SPP often uses 9600 or 115200; jSerialComm handles much of this.
+        port?.baudRate = 115200
 
         if (port?.openPort() == true) {
-            isConnected.value = true
+            val device = BluetoothService.BluetoothDevice(foundPort.descriptivePortName, deviceIdentifier)
+            _state.value = BluetoothConnectionState.Connected(device)
             startReading()
         } else {
-            println("Failed to open port")
+            _state.value = BluetoothConnectionState.Error("Failed to open port: $deviceIdentifier")
         }
     }
 
@@ -52,15 +66,14 @@ class DesktopBluetoothService : BluetoothService {
             val buffer = ByteArray(1024)
             val inputStream = port?.inputStream ?: return@launch
 
-            while (isConnected.value) {
+            while (state.value is BluetoothConnectionState.Connected) {
                 try {
                     if (inputStream.available() > 0) {
                         val bytes = inputStream.read(buffer)
                         if (bytes > 0) {
-                            incomingData.emit(buffer.copyOf(bytes))
+                            _incomingData.emit(buffer.copyOf(bytes))
                         }
                     } else {
-                        // ビジーループ回避
                         Thread.sleep(10)
                     }
                 } catch (e: Exception) {
@@ -72,15 +85,21 @@ class DesktopBluetoothService : BluetoothService {
     }
 
     override suspend fun send(data: ByteArray) {
-        val outputStream = port?.outputStream
-        outputStream?.write(data)
-        outputStream?.flush()
+        if (state.value !is BluetoothConnectionState.Connected) return
+        
+        try {
+            val outputStream = port?.outputStream
+            outputStream?.write(data)
+            outputStream?.flush()
+        } catch (e: Exception) {
+            _state.value = BluetoothConnectionState.Error("Send failed", e)
+        }
     }
 
     override fun disconnect() {
         port?.closePort()
-        isConnected.value = false
         port = null
+        _state.value = BluetoothConnectionState.Disconnected
     }
 }
 

@@ -198,6 +198,8 @@ fun NavigationTestScreen() {
                 }
             }
         }
+
+        GoogleMapsParserTestUI()
     }
 }
 
