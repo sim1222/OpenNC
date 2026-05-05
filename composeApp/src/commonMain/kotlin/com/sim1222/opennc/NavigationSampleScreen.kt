@@ -199,7 +199,6 @@ fun NavigationTestScreen() {
             }
         }
 
-        GoogleMapsParserTestUI()
     }
 }
 
@@ -225,6 +224,12 @@ fun DestinationForm(
             onValueChange = { name = it },
             label = { Text("Name") },
             modifier = Modifier.fillMaxWidth()
+        )
+        GoogleMapsCoordinateFetcher(
+            onCoordinatesFetched = { latitude, longitude ->
+                lat = latitude.toString()
+                lon = longitude.toString()
+            }
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
@@ -266,6 +271,12 @@ fun MoveMapForm(
 //    var mode by remember { mutableStateOf(PacketEncoder.Mode.RawKml) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        GoogleMapsCoordinateFetcher(
+            onCoordinatesFetched = { latitude, longitude ->
+                lat = latitude.toString()
+                lon = longitude.toString()
+            }
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = lat,
@@ -299,6 +310,68 @@ fun MoveMapForm(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Move Map")
+        }
+    }
+}
+
+@Composable
+private fun GoogleMapsCoordinateFetcher(
+    onCoordinatesFetched: (Double, Double) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val parser = remember { GoogleMapsParser() }
+
+    var url by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var isFetching by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text("Google Maps URL") },
+                placeholder = { Text("https://maps.app.goo.gl/") },
+                modifier = Modifier.weight(1f)
+            )
+
+            Button(
+                enabled = !isFetching && url.isNotBlank(),
+                onClick = {
+                    scope.launch {
+                        isFetching = true
+                        message = "Fetching..."
+
+                        val coordinates = runCatching {
+                            parser.getCoordinates(url.trim())
+                        }.getOrNull()
+
+                        if (coordinates == null) {
+                            message = "Coordinates not found"
+                        } else {
+                            val (latitude, longitude) = coordinates
+                            onCoordinatesFetched(latitude, longitude)
+                            message = "Fetched: $latitude, $longitude"
+                        }
+
+                        isFetching = false
+                    }
+                },
+                modifier = Modifier.width(90.dp)
+            ) {
+                Text("Fetch")
+            }
+        }
+
+        if (message.isNotBlank()) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }

@@ -6,7 +6,11 @@ import io.ktor.client.request.get
 class GoogleMapsParser {
     private val client = HttpClient().config { followRedirects = false }
 
-    private val pattern3d4d = """!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)""".toRegex()
+    private val coordinate = """(-?\d+(?:\.\d+)?)"""
+    private val coordinatePatterns = listOf(
+        """!3d$coordinate!4d$coordinate""".toRegex(),
+        """@$coordinate,$coordinate""".toRegex()
+    )
 
     /**
      * Fetches geographic coordinates (latitude and longitude) from the redirected URL of the specified resource.
@@ -16,14 +20,29 @@ class GoogleMapsParser {
      * @return A pair containing latitude and longitude as doubles if found, or null if coordinates could not be extracted.
      */
     suspend fun getCoordinates(url: String): Pair<Double, Double>? {
-        if (!url.startsWith("https://maps.app.goo.gl/")) return null
+        val trimmedUrl = url.trim()
+        extractCoordinates(trimmedUrl)?.let { return it }
 
-        val response = client.get(url)
+        if (!trimmedUrl.startsWith("https://maps.app.goo.gl/") &&
+            !trimmedUrl.startsWith("http://maps.app.goo.gl/")
+        ) {
+            return null
+        }
+
+        val response = client.get(trimmedUrl)
 
         val redirectedUrl = response.headers["Location"] ?: return null
 
-        return pattern3d4d.find(redirectedUrl)?.destructured?.let { (lat, lon) ->
-            lat.toDouble() to lon.toDouble()
+        return extractCoordinates(redirectedUrl)
+    }
+
+    private fun extractCoordinates(url: String): Pair<Double, Double>? {
+        coordinatePatterns.forEach { pattern ->
+            pattern.find(url)?.destructured?.let { (lat, lon) ->
+                return lat.toDouble() to lon.toDouble()
+            }
         }
+
+        return null
     }
 }
